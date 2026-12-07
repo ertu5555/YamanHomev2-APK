@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>YamanHome</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body {
+  width: 100%; height: 100dvh; overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  background: linear-gradient(145deg, #0b1120 0%, #111827 55%, #0f172a 100%);
+  color: #f8fafc;
+}
+#panelHost { position: fixed; inset: 0; width: 100%; height: 100dvh; display: none; }
+#panelHost.active { display: block; }
+haswave-lite-panel { display: block; width: 100%; height: 100%; }
+.setup-wrap { position: fixed; inset: 0; display: grid; place-items: center; padding: 18px; overflow-y: auto; z-index: 50; }
+.setup-wrap.hidden { display: none; }
+.setup-card {
+  width: min(460px, 100%); background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 24px; padding: 24px;
+  display: flex; flex-direction: column; gap: 14px; box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-ic { width: 44px; height: 44px; border-radius: 14px; background: linear-gradient(135deg,#38bdf8,#2563eb); display: grid; place-items: center; font-size: 20px; }
+.brand h1 { font-size: 19px; font-weight: 800; }
+.brand p { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field label { font-size: 12px; font-weight: 600; color: #cbd5e1; }
+.inp {
+  width: 100%; height: 42px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(30, 41, 59, 0.78); color: #f8fafc; padding: 0 13px; font-size: 13.5px; outline: none;
+}
+.inp:focus { border-color: #38bdf8; }
+.btn {
+  height: 42px; border-radius: 12px; border: 0; background: linear-gradient(135deg,#38bdf8,#2563eb);
+  color: #fff; font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.status { font-size: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(30,41,59,0.65); color: #cbd5e1; }
+.status.err { background: rgba(239,68,68,0.16); color: #fca5a5; }
+.status.ok { background: rgba(34,197,94,0.16); color: #86efac; }
+.fab-conn {
+  position: fixed; top: 8px; left: 8px; z-index: 9999; height: 28px; padding: 0 10px; border-radius: 99px;
+  border: 1px solid rgba(255,255,255,0.2); background: rgba(15,23,42,0.62); color: #e2e8f0;
+  font-size: 11px; font-weight: 600; display: none; align-items: center; gap: 6px;
+}
+.fab-conn.show { display: inline-flex; }
+.fab-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; }
+</style>
+</head>
+<body>
+<div id="panelHost"></div>
+<button class="fab-conn" id="fabConn"><span class="fab-dot"></span><span id="fabTxt">Canlı</span></button>
+
+<div class="setup-wrap" id="setupWrap">
+  <div class="setup-card">
+    <div class="brand">
+      <div class="brand-ic">🏠</div>
+      <div>
+        <h1>YamanHome</h1>
+        <p>Yerel varlıklar + doğrudan Home Assistant WebSocket API</p>
+      </div>
+    </div>
+    <div class="field">
+      <label>Ev İçi Adres (Wi-Fi)</label>
+      <input class="inp" id="localUrl" placeholder="http://192.168.1.50:8123">
+    </div>
+    <div class="field">
+      <label>Uzaktan Adres (Nabu Casa / HTTPS - Opsiyonel)</label>
+      <input class="inp" id="remoteUrl" placeholder="https://xxxx.ui.nabu.casa">
+    </div>
+    <div class="field">
+      <label>Uzun Ömürlü Erişim Anahtarı (API Token)</label>
+      <input class="inp" id="haToken" type="password" placeholder="eyJhbGciOiJIUzI1NiIs...">
+    </div>
+    <button class="btn" id="connectBtn">⚡ Kaydet ve Başlat</button>
+    <div class="status" id="statusBox">Hazır. Bilgileri bir kez girmen yeterli.</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const KEY = 'haswave_android_cfg_v1';
+  const loadCfg = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
+  const saveCfg = p => { const n = { ...loadCfg(), ...p }; try { localStorage.setItem(KEY, JSON.stringify(n)); } catch {} return n; };
+
+  const localInp = document.getElementById('localUrl');
+  const remoteInp = document.getElementById('remoteUrl');
+  const tokInp = document.getElementById('haToken');
+  const statusBox = document.getElementById('statusBox');
+  const setupWrap = document.getElementById('setupWrap');
+  const panelHost = document.getElementById('panelHost');
+  const fabConn = document.getElementById('fabConn');
+  const fabTxt = document.getElementById('fabTxt');
+
+  const cfg = loadCfg();
+  localInp.value = cfg.localUrl || '';
+  remoteInp.value = cfg.remoteUrl || '';
+  tokInp.value = cfg.haToken || '';
+
+  const setStatus = (t, c = '') => { statusBox.className = 'status' + (c ? ' ' + c : ''); statusBox.textContent = t; };
+
+  let ws = null, msgId = 1, panelEl = null, statesMap = {}, servicesMap = {}, reconnectTimer = 0;
+  const pending = new Map(), eventSubs = new Map();
+
+  window.__haswaveBack = () => {
+    if (panelEl && panelEl.activeModal) { panelEl.closeModal(); return true; }
+    if (!setupWrap.classList.contains('hidden') && panelEl) { setupWrap.classList.add('hidden'); return true; }
+    return false;
+  };
+
+  const sendWS = payload => new Promise((resolve, reject) => {
+    if (!ws || ws.readyState !== 1) { reject(new Error('WS bağlı değil')); return; }
+    const id = msgId++;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, ...payload }));
+  });
+
+  const buildHass = () => ({
+    states: statesMap,
+    services: servicesMap,
+    panelUrl: 'haswave-lite',
+    callService: (domain, service, service_data = {}) => sendWS({ type: 'call_service', domain, service, service_data }),
+    callWS: msg => sendWS(msg),
+    connection: {
+      subscribeEvents: async (cb, eventType) => {
+        const id = msgId++;
+        eventSubs.set(id, cb);
+        await new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          ws.send(JSON.stringify({ id, type: 'subscribe_events', event_type: eventType }));
+        });
+        return () => { eventSubs.delete(id); };
+      }
+    }
+  });
+
+  const pushHass = () => { if (panelEl) panelEl.hass = buildHass(); };
+
+  const tryConnect = (urls, token, idx = 0) => {
+    const haUrl = String(urls[idx] || '').trim().replace(/\/+$/, '');
+    if (!haUrl || !token) { setStatus('Adres ve API Token girin.', 'err'); return; }
+    clearTimeout(reconnectTimer);
+    if (ws) { try { ws.close(); } catch {} ws = null; }
+    pending.clear(); eventSubs.clear();
+
+    window.__HASWAVE_HA_URL__ = haUrl;
+    setStatus(`Bağlanılıyor: ${haUrl}…`);
+    const wsUrl = haUrl.replace(/^http/i, 'ws') + '/api/websocket';
+
+    let failed = false;
+    const fallbackNext = () => {
+      if (failed) return;
+      failed = true;
+      if (idx + 1 < urls.length) { tryConnect(urls, token, idx + 1); }
+      else { setStatus('Home Assistant sunucusuna ulaşılamadı.', 'err'); }
+    };
+
+    try { ws = new WebSocket(wsUrl); } catch { fallbackNext(); return; }
+    const connTimeout = setTimeout(() => { if (!ws || ws.readyState !== 1) { try { ws?.close(); } catch {} fallbackNext(); } }, 2200);
+
+    ws.onmessage = async ev => {
+      let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === 'auth_required') {
+        clearTimeout(connTimeout);
+        ws.send(JSON.stringify({ type: 'auth', access_token: token }));
+      } else if (msg.type === 'auth_invalid') {
+        setStatus('API Token geçersiz.', 'err');
+      } else if (msg.type === 'auth_ok') {
+        setStatus('Bağlandı, HasWave açılıyor…', 'ok');
+        const [statesArr, srvObj] = await Promise.all([
+          sendWS({ type: 'get_states' }),
+          sendWS({ type: 'get_services' }).catch(() => ({}))
+        ]);
+        const map = {};
+        for (const s of (statesArr || [])) {
+          if (s.attributes?.entity_picture && s.attributes.entity_picture.startsWith('/')) {
+            s.attributes.entity_picture = haUrl + s.attributes.entity_picture;
+          }
+          map[s.entity_id] = s;
+        }
+        statesMap = map;
+        servicesMap = srvObj || {};
+
+        const subId = msgId++;
+        eventSubs.set(subId, event => {
+          const ns = event?.data?.new_state;
+          if (ns && ns.entity_id) {
+            if (ns.attributes?.entity_picture && ns.attributes.entity_picture.startsWith('/')) {
+              ns.attributes.entity_picture = haUrl + ns.attributes.entity_picture;
+            }
+            statesMap = { ...statesMap, [ns.entity_id]: ns };
+            pushHass();
+          }
+        });
+        ws.send(JSON.stringify({ id: subId, type: 'subscribe_events', event_type: 'state_changed' }));
+
+        if (!customElements.get('haswave-lite-panel')) {
+          await import('./haswave-lite.js');
+        }
+        if (!panelEl) {
+          panelEl = document.createElement('haswave-lite-panel');
+          panelHost.replaceChildren(panelEl);
+        }
+        pushHass();
+        setupWrap.classList.add('hidden');
+        panelHost.classList.add('active');
+        fabConn.classList.add('show');
+        fabTxt.textContent = haUrl.includes('nabu.casa') ? 'Uzak API' : 'Yerel API';
+      } else if (msg.type === 'result' && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        msg.success ? resolve(msg.result) : reject(new Error(msg.error?.message || 'WS hata'));
+      } else if (msg.type === 'event' && eventSubs.has(msg.id)) {
+        try { eventSubs.get(msg.id)(msg.event); } catch {}
+      }
+    };
+    ws.onerror = () => { clearTimeout(connTimeout); fallbackNext(); };
+    ws.onclose = () => {
+      if (panelHost.classList.contains('active')) {
+        fabTxt.textContent = 'Yeniden bağlanıyor…';
+        reconnectTimer = setTimeout(() => tryConnect(urls, token, 0), 4000);
+      }
+    };
+  };
+
+  document.getElementById('connectBtn').addEventListener('click', () => {
+    const localUrl = localInp.value.trim();
+    const remoteUrl = remoteInp.value.trim();
+    const haToken = tokInp.value.trim();
+    saveCfg({ localUrl, remoteUrl, haToken });
+    const urls = [localUrl, remoteUrl].filter(Boolean);
+    tryConnect(urls, haToken, 0);
+  });
+
+  fabConn.addEventListener('click', () => setupWrap.classList.toggle('hidden'));
+
+  const pickOrderedUrls = (c) => {
+    const onWifi = window.HasWaveAndroid?.isOnWifi ? !!window.HasWaveAndroid.isOnWifi() : true;
+    if (onWifi) return [c.localUrl, c.remoteUrl].filter(Boolean);
+    return [c.remoteUrl, c.localUrl].filter(Boolean);
+  };
+
+  window.__onAndroidNetworkChange = (isWifi) => {
+    const cur = loadCfg();
+    if (!cur.haToken) return;
+    const desired = isWifi ? cur.localUrl : cur.remoteUrl;
+    if (desired && window.__HASWAVE_HA_URL__ && !desired.startsWith(window.__HASWAVE_HA_URL__)) {
+      tryConnect(pickOrderedUrls(cur), cur.haToken, 0);
+    }
+  };
+
+  const initUrls = pickOrderedUrls(cfg);
+  if (initUrls.length && cfg.haToken) tryConnect(initUrls, cfg.haToken, 0);
+})();
+</script>
+</body>
+</html>
