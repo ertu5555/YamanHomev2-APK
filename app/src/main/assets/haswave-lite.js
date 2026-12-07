@@ -318,22 +318,24 @@ function roomImageCandidates(room,isLit,customPrefix){
 
 const resolvedImgCache=new Map();
 const CUSTOM_ROOM_PHOTOS_KEY='haswave_lite.custom_room_photos_v1';
-function getCustomRoomPhoto(roomId){
+function getCustomRoomPhoto(roomId,isLit){
   try{
     const m=JSON.parse(localStorage.getItem(CUSTOM_ROOM_PHOTOS_KEY)||'{}');
-    return m[roomId]||null;
+    const key=`${roomId}_${isLit?'on':'off'}`;
+    return m[key]||m[roomId]||m[`${roomId}_${isLit?'off':'on'}`]||null;
   }catch{return null;}
 }
-function setCustomRoomPhoto(roomId,dataUrl){
+function setCustomRoomPhoto(roomId,isLit,dataUrl){
   try{
     const m=JSON.parse(localStorage.getItem(CUSTOM_ROOM_PHOTOS_KEY)||'{}');
-    if(dataUrl)m[roomId]=dataUrl;else delete m[roomId];
+    const key=`${roomId}_${isLit?'on':'off'}`;
+    if(dataUrl)m[key]=dataUrl;else delete m[key];
     localStorage.setItem(CUSTOM_ROOM_PHOTOS_KEY,JSON.stringify(m));
   }catch{}
 }
 
 function bindRoomPhoto(targetEl,room,isLit,customPrefix){
-  const customUrl=getCustomRoomPhoto(room.id);
+  const customUrl=getCustomRoomPhoto(room.id,isLit);
   if(customUrl){
     targetEl.style.setProperty('--room-img',`url("${customUrl}")`);
     targetEl.classList.add('has-photo');
@@ -5005,7 +5007,7 @@ class HasWaveLitePanel extends HTMLElement{
   // ==========================================
   // POP-UP 4: ODA DETAY MODALI
   // ==========================================
-  pickRoomPhoto(roomId){
+  pickRoomPhoto(roomId,isLit){
     const inp=document.createElement('input');
     inp.type='file';
     inp.accept='image/*';
@@ -5023,11 +5025,11 @@ class HasWaveLitePanel extends HTMLElement{
           c.height=Math.round(img.height*scale);
           c.getContext('2d').drawImage(img,0,0,c.width,c.height);
           const dataUrl=c.toDataURL('image/jpeg',0.78);
-          setCustomRoomPhoto(roomId,dataUrl);
+          setCustomRoomPhoto(roomId,isLit,dataUrl);
           if(window.HasWaveAndroid?.saveRoomPhoto){
-            try{window.HasWaveAndroid.saveRoomPhoto(roomId,dataUrl);}catch{}
+            try{window.HasWaveAndroid.saveRoomPhoto(`${roomId}_${isLit?'on':'off'}`,dataUrl);}catch{}
           }
-          this.toast('Oda fotoğrafı kaydedildi!');
+          this.toast(isLit?'☀️ Işık AÇIK oda fotoğrafı kaydedildi!':'🌙 Işık KAPALI oda fotoğrafı kaydedildi!');
           this.refreshHomeBoard();
           if(this.activeModal?.type==='room')this.renderModalLayer();
         };
@@ -5049,13 +5051,21 @@ class HasWaveLitePanel extends HTMLElement{
     if(room.motion)meta.push(el('span',{text:'🟢 Hareket algılandı'}));
     meta.push(el('span',{text:`${room.controls.length} cihaz · Bölümler arası sürüklemek için basılı tut`}));
 
-    const photoBtn=el('button',{
+    const photoOnBtn=el('button',{
+      type:'button',
+      class:'room-all-btn',
+      style:'background:rgba(245,158,11,.25);border-color:rgba(245,158,11,.45)',
+      title:'Işık AÇIK iken görünecek fotoğrafı seç',
+      text:'☀️ Açık Foto',
+      onClick:e=>{e.stopPropagation();this.pickRoomPhoto(room.id,true);}
+    });
+    const photoOffBtn=el('button',{
       type:'button',
       class:'room-all-btn',
       style:'background:rgba(15,23,42,.58)',
-      title:'Telefondan/tabletten bu oda için fotoğraf seç',
-      text:'📷 Fotoğraf',
-      onClick:e=>{e.stopPropagation();this.pickRoomPhoto(room.id);}
+      title:'Işık KAPALI iken görünecek fotoğrafı seç',
+      text:'🌙 Kapalı Foto',
+      onClick:e=>{e.stopPropagation();this.pickRoomPhoto(room.id,false);}
     });
 
     const head=el('div',{class:'room-head'},
@@ -5064,7 +5074,8 @@ class HasWaveLitePanel extends HTMLElement{
         el('div',{class:'room-meta'},...meta)
       ),
       el('div',{class:'room-actions',style:'display:flex;gap:8px;align-items:center;flex-wrap:wrap'},
-        photoBtn,
+        photoOnBtn,
+        photoOffBtn,
         room.photoSwitches.length?el('button',{
           type:'button',
           class:'r-btn'+(isPhotoLit?' is-on':''),
